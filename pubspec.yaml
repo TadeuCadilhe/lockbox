@@ -1,0 +1,41 @@
+name: lockbox
+description: "btc offline wallet."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=2.16.0 <3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # storage / crypto alinhados com bitcoin_flutter 2.0.0
+  path_provider: ^2.0.11
+
+  # encrypt 4.x usa pointycastle 1.x e é compatível com crypto 2.x
+  encrypt: ^4.0.0
+
+  # alinhar versões que usam pointycastle 1.x
+  crypto: ^2.0.3
+  pointycastle: ^1.0.0-rc2
+  hex: ^0.1.2
+  bs58check: ^1.0.1
+  file_picker: ^5.2.5
+  http: ^0.13.6
+  share_plus: ^6.0.0
+  # use bip39 versão que depende de pointycastle 1.x
+  bip39: 1.0.3
+  bip32: ^1.0.0
+  # bitcoin flutter que depende de pointycastle 1.x
+  bitcoin_flutter: ^2.0.0
+  cupertino_icons: ^1.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  # lint antigo compatível com Dart 2.x
+  flutter_lints: ^2.0.0
+
+flutter:
+  uses-material-design: true
