@@ -60,79 +60,8 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
       _checking = false;
     });
     if (!exists) {
-      // nothing else to do
       return;
     }
-  }
-
-  Uint8List _randomBytes(int length) {
-    final rnd = Random.secure();
-    final bytes = List<int>.generate(length, (_) => rnd.nextInt(256));
-    return Uint8List.fromList(bytes);
-  }
-
-  Uint8List _deriveKey(String password, Uint8List salt, {int iterations = 100000}) {
-    final passBytes = utf8.encode(password);
-    final hLen = 32;
-    final blockIndex = 1;
-    final saltWithIndex = Uint8List(salt.length + 4)
-      ..setRange(0, salt.length, salt)
-      ..setRange(salt.length, salt.length + 4, [
-        (blockIndex >> 24) & 0xff,
-        (blockIndex >> 16) & 0xff,
-        (blockIndex >> 8) & 0xff,
-        (blockIndex) & 0xff
-      ]);
-    var u = crypto.Hmac(crypto.sha256, passBytes).convert(saltWithIndex).bytes;
-    var result = List<int>.from(u);
-    for (var i = 1; i < iterations; i++) {
-      u = crypto.Hmac(crypto.sha256, passBytes).convert(u).bytes;
-      for (var j = 0; j < result.length; j++) {
-        result[j] ^= u[j];
-      }
-    }
-    return Uint8List.fromList(result.sublist(0, hLen));
-  }
-
-  bool _constantTimeEquals(List<int> a, List<int> b) {
-    if (a.length != b.length) return false;
-    var diff = 0;
-    for (var i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-    return diff == 0;
-  }
-
-  Map<String, dynamic> _decryptJson(Uint8List key, Map<String, String> envelope) {
-    final ivBytes = base64Decode(envelope['iv']!);
-    final ciphertext = base64Decode(envelope['ciphertext']!);
-    final tag = base64Decode(envelope['tag']!);
-    final hmac = crypto.Hmac(crypto.sha256, key);
-    final expected = hmac.convert(Uint8List.fromList([...ivBytes, ...ciphertext])).bytes;
-    if (!_constantTimeEquals(expected, tag)) {
-      throw Exception('Vault integrity check failed (HMAC mismatch). Wrong password or corrupted file.');
-    }
-    final keyObj = encrypt_pkg.Key(key);
-    final iv = encrypt_pkg.IV(ivBytes);
-    final encrypter = encrypt_pkg.Encrypter(encrypt_pkg.AES(keyObj, mode: encrypt_pkg.AESMode.cbc));
-    final decrypted = encrypter.decryptBytes(encrypt_pkg.Encrypted(ciphertext), iv: iv);
-    final decoded = utf8.decode(decrypted);
-    return jsonDecode(decoded) as Map<String, dynamic>;
-  }
-
-  Map<String, String> _encryptJson(Uint8List key, Map<String, dynamic> jsonObj) {
-    final plain = utf8.encode(jsonEncode(jsonObj));
-    final keyObj = encrypt_pkg.Key(key);
-    final ivBytes = _randomBytes(16);
-    final iv = encrypt_pkg.IV(ivBytes);
-    final encrypter = encrypt_pkg.Encrypter(encrypt_pkg.AES(keyObj, mode: encrypt_pkg.AESMode.cbc));
-    final encrypted = encrypter.encryptBytes(plain, iv: iv);
-    final ciphertext = encrypted.bytes;
-    final hmac = crypto.Hmac(crypto.sha256, key);
-    final tagBytes = hmac.convert(Uint8List.fromList([...ivBytes, ...ciphertext])).bytes;
-    return {
-      'iv': base64Encode(ivBytes),
-      'ciphertext': base64Encode(ciphertext),
-      'tag': base64Encode(tagBytes),
-    };
   }
 
   Future<bool> _loadVaultWithPassword(String password) async {
@@ -142,9 +71,8 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
       final doc = jsonDecode(raw) as Map<String, dynamic>;
       final salt = base64Decode(doc['salt'] as String);
       final envelope = Map<String, String>.from(doc['envelope'] as Map);
-      final key = _deriveKey(password, Uint8List.fromList(salt));
-      final vault = _decryptJson(key, envelope);
-      // Ensure notes field exists
+      final key = VaultCrypto.deriveKey(password, Uint8List.fromList(salt));
+      final vault = VaultCrypto.decryptJson(key, envelope);
       final safeVault = Map<String, dynamic>.from(vault);
       if (!safeVault.containsKey('notes') || safeVault['notes'] == null) {
         safeVault['notes'] = <Map<String, dynamic>>[];
@@ -239,12 +167,9 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
       return;
     }
 
-    // Ensure vault is loaded in memory
     if (_vaultJson == null || _vaultPassword == null) {
-      // prompt unlock
       await _promptAndLoadVault();
       if (_vaultJson == null || _vaultPassword == null) {
-        // user cancelled or wrong password
         return;
       }
     }
@@ -263,17 +188,15 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
       notes.insert(0, entry);
       _vaultJson!['notes'] = notes;
 
-      // Re-encrypt whole vault and write file
       final file = await _vaultFile();
       final raw = await file.readAsString();
       final doc = jsonDecode(raw) as Map<String, dynamic>;
       final salt = base64Decode(doc['salt'] as String);
-      final key = _deriveKey(_vaultPassword!, Uint8List.fromList(salt));
-      final envelope = _encryptJson(key, _vaultJson!);
+      final key = VaultCrypto.deriveKey(_vaultPassword!, Uint8List.fromList(salt));
+      final envelope = VaultCrypto.encryptJson(key, _vaultJson!);
       final stored = jsonEncode({'salt': base64Encode(salt), 'envelope': envelope});
       await file.writeAsString(stored, flush: true);
 
-      // clear inputs, show success
       _nameCtrl.clear();
       _bodyCtrl.clear();
       if (!mounted) return;
@@ -299,7 +222,6 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   }
 
   Future<void> _openSavedPasswords() async {
-    // require password again for extra safety
     final pw = await _promptForPassword('Enter vault password to view saved entries');
     if (pw == null) return;
     setState(() => _saving = true);
@@ -323,10 +245,9 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
       return;
     }
 
-    // navigate to list page with notes from _vaultJson
     final notes = List<Map<String, dynamic>>.from(_vaultJson!['notes'] as List<dynamic>);
     if (!mounted) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => _SavedListPage(notes: notes)));
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => _SavedListPage(notes: notes, parentPassword: _vaultPassword)));
   }
 
   @override
@@ -381,10 +302,97 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   }
 }
 
-/// Page to show saved notes (read-only). Copy allowed.
-class _SavedListPage extends StatelessWidget {
+/// Crypto helpers shared across the file
+class VaultCrypto {
+  static Uint8List deriveKey(String password, Uint8List salt, {int iterations = 100000}) {
+    final passBytes = utf8.encode(password);
+    final hLen = 32;
+    final blockIndex = 1;
+    final saltWithIndex = Uint8List(salt.length + 4)
+      ..setRange(0, salt.length, salt)
+      ..setRange(salt.length, salt.length + 4, [
+        (blockIndex >> 24) & 0xff,
+        (blockIndex >> 16) & 0xff,
+        (blockIndex >> 8) & 0xff,
+        (blockIndex) & 0xff
+      ]);
+    var u = crypto.Hmac(crypto.sha256, passBytes).convert(saltWithIndex).bytes;
+    var result = List<int>.from(u);
+    for (var i = 1; i < iterations; i++) {
+      u = crypto.Hmac(crypto.sha256, passBytes).convert(u).bytes;
+      for (var j = 0; j < result.length; j++) {
+        result[j] ^= u[j];
+      }
+    }
+    return Uint8List.fromList(result.sublist(0, hLen));
+  }
+
+  static Map<String, dynamic> decryptJson(Uint8List key, Map<String, String> envelope) {
+    final ivBytes = base64Decode(envelope['iv']!);
+    final ciphertext = base64Decode(envelope['ciphertext']!);
+    final tag = base64Decode(envelope['tag']!);
+    final hmac = crypto.Hmac(crypto.sha256, key);
+    final expected = hmac.convert(Uint8List.fromList([...ivBytes, ...ciphertext])).bytes;
+    if (!_constantTimeEquals(expected, tag)) {
+      throw Exception('Vault integrity check failed (HMAC mismatch). Wrong password or corrupted file.');
+    }
+    final keyObj = encrypt_pkg.Key(key);
+    final iv = encrypt_pkg.IV(ivBytes);
+    final encrypter = encrypt_pkg.Encrypter(encrypt_pkg.AES(keyObj, mode: encrypt_pkg.AESMode.cbc));
+    final decrypted = encrypter.decryptBytes(encrypt_pkg.Encrypted(ciphertext), iv: iv);
+    final decoded = utf8.decode(decrypted);
+    return jsonDecode(decoded) as Map<String, dynamic>;
+  }
+
+  static Map<String, String> encryptJson(Uint8List key, Map<String, dynamic> jsonObj) {
+    final plain = utf8.encode(jsonEncode(jsonObj));
+    final keyObj = encrypt_pkg.Key(key);
+    final ivBytes = _randomBytes(16);
+    final iv = encrypt_pkg.IV(ivBytes);
+    final encrypter = encrypt_pkg.Encrypter(encrypt_pkg.AES(keyObj, mode: encrypt_pkg.AESMode.cbc));
+    final encrypted = encrypter.encryptBytes(plain, iv: iv);
+    final ciphertext = encrypted.bytes;
+    final hmac = crypto.Hmac(crypto.sha256, key);
+    final tagBytes = hmac.convert(Uint8List.fromList([...ivBytes, ...ciphertext])).bytes;
+    return {
+      'iv': base64Encode(ivBytes),
+      'ciphertext': base64Encode(ciphertext),
+      'tag': base64Encode(tagBytes),
+    };
+  }
+
+  static Uint8List _randomBytes(int length) {
+    final rnd = Random.secure();
+    final bytes = List<int>.generate(length, (_) => rnd.nextInt(256));
+    return Uint8List.fromList(bytes);
+  }
+
+  static bool _constantTimeEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+    return diff == 0;
+  }
+}
+
+/// Saved list page with delete support
+class _SavedListPage extends StatefulWidget {
   final List<Map<String, dynamic>> notes;
-  const _SavedListPage({Key? key, required this.notes}) : super(key: key);
+  final String? parentPassword;
+  const _SavedListPage({Key? key, required this.notes, this.parentPassword}) : super(key: key);
+
+  @override
+  State<_SavedListPage> createState() => _SavedListPageState();
+}
+
+class _SavedListPageState extends State<_SavedListPage> {
+  late List<Map<String, dynamic>> _notes;
+
+  @override
+  void initState() {
+    super.initState();
+    _notes = List<Map<String, dynamic>>.from(widget.notes);
+  }
 
   String _short(String s) {
     if (s.length <= 30) return s;
@@ -393,33 +401,128 @@ class _SavedListPage extends StatelessWidget {
 
   Future<void> _copyAndNotify(BuildContext context, String text, String label) async {
     await Clipboard.setData(ClipboardData(text: text));
-    if (!Navigator.of(context).mounted) return;
+    if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$label copied')));
+  }
+
+  Future<String?> _promptForPasswordDialog(BuildContext context) async {
+    final ctrl = TextEditingController();
+    final key = GlobalKey<FormState>();
+    String? result;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Vault password'),
+        content: Form(
+          key: key,
+          child: TextFormField(
+            controller: ctrl,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Password'),
+            validator: (v) => (v == null || v.isEmpty) ? 'Enter password' : null,
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              if (key.currentState?.validate() != true) return;
+              result = ctrl.text;
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    return result;
+  }
+
+  Future<void> _deleteNoteConfirmed(BuildContext context, int index) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete entry'),
+        content: const Text('Are you sure you want to delete this entry? This action cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Delete', style: TextStyle(color: Colors.red))),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    setState(() {
+      _notes.removeAt(index);
+    });
+
+    try {
+      final file = File('${(await getApplicationDocumentsDirectory()).path}/vault.lockbox');
+      final raw = await file.readAsString();
+      final doc = jsonDecode(raw) as Map<String, dynamic>;
+      final salt = base64Decode(doc['salt'] as String);
+      final envelope = Map<String, String>.from(doc['envelope'] as Map);
+
+      String? password = widget.parentPassword;
+      if (password == null) {
+        password = await _promptForPasswordDialog(context);
+        if (password == null) return;
+      } else {
+        // For safety ask password again if parentPassword was null or caller wants re-auth; here we reuse parentPassword if provided.
+      }
+
+      final key = VaultCrypto.deriveKey(password, Uint8List.fromList(salt));
+      final vault = VaultCrypto.decryptJson(key, envelope);
+      vault['notes'] = _notes;
+      final newEnvelope = VaultCrypto.encryptJson(key, vault);
+      final stored = jsonEncode({'salt': base64Encode(salt), 'envelope': newEnvelope});
+      await file.writeAsString(stored, flush: true);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Entry deleted')));
+    } catch (e) {
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(title: const Text('Error'), content: Text('Failed to delete: $e'), actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('OK'))
+        ]),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Saved entries')),
-      body: notes.isEmpty
+      body: _notes.isEmpty
           ? const Center(child: Text('No saved entries'))
           : ListView.separated(
         padding: const EdgeInsets.all(12),
-        itemCount: notes.length,
+        itemCount: _notes.length,
         separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (context, index) {
-          final n = notes[index];
+          final n = _notes[index];
           final title = (n['title'] as String?) ?? '(no title)';
           final body = (n['body'] as String?) ?? '';
-          final created = (n['created_at'] as String?) ?? '';
           return Card(
             margin: EdgeInsets.zero,
             child: ListTile(
               title: Text(title),
               subtitle: Text(_short(body)),
-              trailing: IconButton(
-                icon: const Icon(Icons.copy),
-                onPressed: () => _copyAndNotify(context, body, 'Text'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.copy),
+                    onPressed: () => _copyAndNotify(context, body, 'Text'),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete),
+                    onPressed: () => _deleteNoteConfirmed(context, index),
+                    tooltip: 'Delete entry',
+                  ),
+                ],
               ),
               onTap: () => showDialog<void>(
                 context: context,

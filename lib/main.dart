@@ -8,6 +8,7 @@ import 'screens/backup_vault.dart';
 import 'screens/delete_vault.dart';
 import 'screens/import_vault_file.dart';
 import 'screens/password_vault.dart';
+import 'screens/about.dart';
 
 void main() {
   runApp(const LockboxApp());
@@ -46,7 +47,7 @@ class LockboxApp extends StatelessWidget {
         '/backup_vault': (context) => const BackupVaultPage(),
         '/import_vault': (context) => const ImportVaultFilePage(),
         '/password_vault': (context) => const PasswordVaultPage(),
-        '/about': (context) => const PlaceholderScreen(title: 'About'),
+        '/about': (context) => const AboutPage(),
         '/delete_vault': (context) => const DeleteVaultPage(),
       },
     );
@@ -173,7 +174,7 @@ class MainMenu extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 12),
+            const SizedBox(height: 5),
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -181,9 +182,9 @@ class MainMenu extends StatelessWidget {
                   itemCount: items.length,
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
-                    mainAxisSpacing: 16,
-                    crossAxisSpacing: 16,
-                    childAspectRatio: 1,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 14,
+                    childAspectRatio: 1.1,
                   ),
                   itemBuilder: (context, index) {
                     final item = items[index];
@@ -192,7 +193,7 @@ class MainMenu extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 10),
           ],
         ),
       ),
